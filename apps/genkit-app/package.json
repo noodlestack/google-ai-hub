@@ -1,0 +1,22 @@
+{
+  "name": "genkit-app",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx src/index.ts",
+    "genkit:ui": "npx genkit-cli start -- npx tsx --watch src/index.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@genkit-ai/google-genai": "latest",
+    "dotenv": "latest",
+    "genkit": "latest",
+    "zod": "^3.24.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "tsx": "latest",
+    "typescript": "^5.7.0"
+  }
+}

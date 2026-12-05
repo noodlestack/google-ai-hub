@@ -1,0 +1,10 @@
+{
+  "name": "google-ai-stack",
+  "description": "Default Google Gemini & AI Agent stack (10 official Google repos) for workflows, automations, and projects.",
+  "author": {
+    "name": "Michael James G. Riambon",
+    "url": "https://github.com/noodlestack"
+  },
+  "homepage": "https://github.com/noodlestack/google-ai-hub",
+  "repository": "https://github.com/noodlestack/google-ai-hub"
+}
