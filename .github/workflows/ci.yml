@@ -18,6 +18,8 @@ jobs:
         run: uv run pytest -v
       - name: Run hub doctor
         run: uv run hub doctor
+      - name: Run Gemini 4 Loop Set demo
+        run: uv run hub loop "CI verification task" --demo
 
   genkit-typecheck:
     runs-on: ubuntu-latest

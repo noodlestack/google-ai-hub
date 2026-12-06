@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any, Callable, Literal
 
@@ -424,6 +425,157 @@ class GeminiLoopEngine:
         )
 
 
+def build_demo_runner() -> RunnerCallable:
+    """Create a zero-key deterministic runner demonstrating a 2-round verify/revise loop."""
+    lock = threading.Lock()
+    counter = 0
+    verify_round = 0
+
+    def demo_runner(
+        *,
+        prompt: str,
+        model_id: str,
+        schema: type[BaseModel],
+        use_search: bool,
+        previous_interaction_id: str | None,
+        store: bool,
+        system_instruction: str,
+    ) -> dict[str, Any]:
+        nonlocal counter, verify_round
+        with lock:
+            counter += 1
+            interaction_id = f"demo-ix-{counter}"
+            if schema is VerificationReport:
+                verify_round += 1
+                current_round = verify_round
+            else:
+                current_round = verify_round
+
+        if schema is LoopPlan:
+            data = LoopPlan(
+                goal="Deliver a verified, production-ready solution via the Gemini 4 Loop Set",
+                worker_tasks=[
+                    WorkerTask(
+                        worker_id="Worker A",
+                        title="Core Architecture & Interfaces",
+                        instructions="Define clean modular components, typed schemas, and API boundaries.",
+                        acceptance_criteria=["Clear module boundaries", "Typed input/output schemas"],
+                    ),
+                    WorkerTask(
+                        worker_id="Worker B",
+                        title="Tests, Edge Cases & Security",
+                        instructions="Design negative test cases, failure handling, and credential checks.",
+                        acceptance_criteria=["Covers negative cases", "No hardcoded secrets"],
+                    ),
+                ],
+                deep_job_brief="Synthesize Worker A and Worker B deliverables into a cohesive implementation.",
+                global_acceptance_criteria=[
+                    "Architecture and tests align",
+                    "All security and failure checks pass",
+                ],
+            ).model_dump()
+        elif schema is WorkerOutput:
+            is_worker_b = "Worker B" in prompt
+            is_revision = "Verifier feedback to fix" in prompt
+            if is_worker_b and is_revision:
+                data = WorkerOutput(
+                    summary="Revised test & security suite with negative cases and env guards.",
+                    deliverable="Added 401/422 failure tests, rate-limit backoff, and secret-free env validation.",
+                    confidence=0.96,
+                ).model_dump()
+            elif is_worker_b:
+                data = WorkerOutput(
+                    summary="Initial happy-path test checklist.",
+                    deliverable="Happy-path smoke test outline (missing negative edge cases).",
+                    confidence=0.72,
+                ).model_dump()
+            else:
+                data = WorkerOutput(
+                    summary="Designed modular architecture and Pydantic v2 contracts.",
+                    deliverable="Typed service layer, clean router boundaries, and structured JSON contracts.",
+                    confidence=0.95,
+                ).model_dump()
+        elif schema is DeepJobOutput:
+            is_round_two = "attempt 2" in prompt
+            data = DeepJobOutput(
+                synthesis=(
+                    "Integrated Worker A architecture with Worker B revised negative tests and security controls."
+                    if is_round_two
+                    else "Combined Worker A architecture with Worker B initial test outline."
+                ),
+                core_solution=(
+                    "Production blueprint verified: typed service contracts, resilient error handling, "
+                    "negative edge-case test suite, and secret-safe env configuration."
+                ),
+                assumptions_and_risks=[
+                    "External API keys must be supplied via .env or environment variables",
+                    "Verify rate limits under concurrent worker load",
+                ],
+            ).model_dump()
+        elif schema is VerificationReport:
+            if current_round == 1:
+                data = VerificationReport(
+                    passed=False,
+                    step_checks=[
+                        StepCheck(step_id="Worker A", passed=True, feedback="Typed contracts look solid."),
+                        StepCheck(
+                            step_id="Worker B",
+                            passed=False,
+                            feedback="Missing negative test cases and secret-hygiene checks.",
+                        ),
+                        StepCheck(step_id="Deep Job", passed=True, feedback="Synthesis structure is sound."),
+                    ],
+                    failed_worker_ids=["Worker B"],
+                    needs_deep_job_revision=False,
+                    revision_instructions="Worker B must add negative edge-case tests and env-hygiene checks.",
+                ).model_dump()
+            else:
+                data = VerificationReport(
+                    passed=True,
+                    step_checks=[
+                        StepCheck(step_id="Worker A", passed=True, feedback="Architecture verified."),
+                        StepCheck(
+                            step_id="Worker B",
+                            passed=True,
+                            feedback="Negative tests and secret checks now pass.",
+                        ),
+                        StepCheck(step_id="Deep Job", passed=True, feedback="Final synthesis verified."),
+                    ],
+                ).model_dump()
+        elif schema is FinalLoopAnswer:
+            data = FinalLoopAnswer(
+                executive_summary=(
+                    "Completed 2-round autonomous loop on one stored thread: "
+                    "Worker B failed initial check and was revised until verified."
+                ),
+                final_answer=(
+                    "1. Architecture (Worker A): Modular typed contracts.\n"
+                    "2. Verification & Security (Worker B, revised round 2): Negative tests & env hygiene.\n"
+                    "3. Synthesis (Carbon): Integrated production blueprint verified by Neon."
+                ),
+                deliverables=[
+                    "Worker A: Typed service architecture",
+                    "Worker B (attempt 2): Negative test suite & secret-hygiene controls",
+                    "Carbon: Integrated core solution",
+                ],
+                verification_notes=[
+                    "Round 1: Worker A PASS, Worker B FAIL -> triggered targeted revision",
+                    "Round 2: All checks PASS -> thread verified",
+                ],
+            ).model_dump()
+        else:
+            raise ValueError(f"Unsupported schema in demo runner: {schema}")
+
+        return {
+            "model": model_id,
+            "text": "",
+            "data": data,
+            "interaction_id": interaction_id,
+        }
+
+    return demo_runner
+
+
 def run_gemini_loop(
     task: str,
     max_iterations: int = 3,
@@ -432,6 +584,7 @@ def run_gemini_loop(
     planner_model: str | None = None,
     worker_model: str | None = None,
     deep_model: str | None = None,
+    demo: bool = False,
     on_event: EventCallback | None = None,
 ) -> dict[str, Any]:
     """Run the Gemini 4 Loop Set and return a JSON-serializable result dictionary."""
@@ -448,6 +601,7 @@ def run_gemini_loop(
         max_iterations=max_iterations,
         max_workers=max_workers,
         use_search=use_search,
+        runner=build_demo_runner() if demo else None,
         on_event=on_event,
     )
     return engine.run(task).model_dump()

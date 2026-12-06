@@ -149,6 +149,7 @@ def loop(
     planner_model: Optional[str] = typer.Option(None, "--planner-model", help="Override Neon planner/verifier model."),
     worker_model: Optional[str] = typer.Option(None, "--worker-model", help="Override Hydrogen worker model."),
     deep_model: Optional[str] = typer.Option(None, "--deep-model", help="Override Carbon deep-job model."),
+    demo: bool = typer.Option(False, "--demo", help="Run an offline 2-round simulated loop (no API key required)."),
     out: Optional[Path] = typer.Option(None, "--out", help="Optional JSON file path to save the full loop result."),
 ) -> None:
     """Run Plan (Neon) -> Parallel Workers (Hydrogen) -> Deep Job (Carbon) -> Verify/Revise on one stored thread."""
@@ -197,6 +198,7 @@ def loop(
         planner_model=planner_model,
         worker_model=worker_model,
         deep_model=deep_model,
+        demo=demo,
         on_event=on_event,
     )
     if out is not None:
@@ -268,18 +270,47 @@ def scaffold(
     subprocess.run(cmd, check=True)
 
 
+def _clone_repo(repo_url: str, target_dir: Path) -> None:
+    if target_dir.exists():
+        console.print(f"[dim]Already cloned at {target_dir}[/dim]")
+        return
+    target_dir.parent.mkdir(parents=True, exist_ok=True)
+    console.print(f"Cloning {repo_url} -> {target_dir} ...")
+    subprocess.run(["git", "clone", "--depth", "1", repo_url, str(target_dir)], check=True)
+
+
 @app.command("setup-langgraph")
 def setup_langgraph() -> None:
     """Clone and configure `gemini-fullstack-langgraph-quickstart` into `apps/langgraph-research`."""
-    script = PROJECT_ROOT / "scripts" / "setup-langgraph.ps1"
-    subprocess.run(["powershell", "-ExecutionPolicy", "Bypass", "-File", str(script)], check=True)
+    target_dir = PROJECT_ROOT / "apps" / "langgraph-research"
+    _clone_repo(
+        "https://github.com/google-gemini/gemini-fullstack-langgraph-quickstart.git",
+        target_dir,
+    )
+
+    root_env = PROJECT_ROOT / ".env"
+    backend_env = target_dir / "backend" / ".env"
+    if root_env.exists() and not backend_env.exists():
+        for line in root_env.read_text(encoding="utf-8").splitlines():
+            if line.startswith("GEMINI_API_KEY=") and line.split("=", 1)[1].strip():
+                backend_env.parent.mkdir(parents=True, exist_ok=True)
+                backend_env.write_text(line + "\n", encoding="utf-8")
+                console.print(f"[green]Copied GEMINI_API_KEY into {backend_env}[/green]")
+                break
+
+    console.print(
+        f"Next:\n"
+        f"  1. Backend: cd {target_dir / 'backend'} && uv sync && langgraph dev\n"
+        f"  2. Frontend: cd {target_dir / 'frontend'} && npm install && npm run dev"
+    )
 
 
 @app.command("clone-refs")
 def clone_refs() -> None:
     """Shallow-clone `google-gemini/cookbook` and `GoogleCloudPlatform/generative-ai` into `references/`."""
-    script = PROJECT_ROOT / "scripts" / "setup-references.ps1"
-    subprocess.run(["powershell", "-ExecutionPolicy", "Bypass", "-File", str(script)], check=True)
+    refs_dir = PROJECT_ROOT / "references"
+    _clone_repo("https://github.com/google-gemini/cookbook.git", refs_dir / "cookbook")
+    _clone_repo("https://github.com/GoogleCloudPlatform/generative-ai.git", refs_dir / "generative-ai")
 
 
 if __name__ == "__main__":

@@ -1,6 +1,6 @@
 [project]
 name = "google-ai-hub"
-version = "0.2.0"
+version = "0.2.1"
 description = "Unified Google AI Stack Hub combining ADK, LangExtract, GenAI, A2A, Genkit, Gemini CLI, LangGraph, and Agent Starter Pack."
 readme = "README.md"
 license = "MIT"

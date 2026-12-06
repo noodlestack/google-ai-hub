@@ -1,7 +1,8 @@
 # Google AI Stack Hub
 
 [![CI](https://github.com/noodlestack/google-ai-hub/actions/workflows/ci.yml/badge.svg)](https://github.com/noodlestack/google-ai-hub/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/badge/release-v0.2.0-blue)](https://github.com/noodlestack/google-ai-hub/releases/latest)
+[![Release](https://img.shields.io/badge/release-v0.2.1-blue)](https://github.com/noodlestack/google-ai-hub/releases/latest)
+[![GitHub stars](https://img.shields.io/github/stars/noodlestack/google-ai-hub?style=social)](https://github.com/noodlestack/google-ai-hub)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](./LICENSE)
 [![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-blue.svg)](https://www.python.org/)
 [![Node 20+](https://img.shields.io/badge/node-20%2B-brightgreen.svg)](https://nodejs.org/)
@@ -32,6 +33,23 @@ Every complex task can run through an autonomous verify-and-revise team on **one
 
 ```bash
 uv run hub loop "Design a production RAG API with Terraform, tests, and security checklist"
+```
+
+### Try It in 10 Seconds (No API Key Required)
+
+Preview the full 2-round execute -> fail -> revise -> verify loop offline before setting any API key:
+
+```bash
+uv run hub loop "Design a production REST API" --demo
+```
+
+```mermaid
+flowchart LR
+    P["1. Plan<br/>(Neon: gemini-4-neon)"] --> W["2. Parallel Workers<br/>(Hydrogen: gemini-4-hydrogen)"]
+    W --> D["3. Deep Job<br/>(Carbon: gemini-4-carbon)"]
+    D --> V{"4. Verify<br/>(Neon: gemini-4-neon)"}
+    V -- "Worker B Fails" --> W
+    V -- "All Pass" --> A["5. Structured Answer<br/>(One Stored Thread)"]
 ```
 
 ---
@@ -190,3 +208,9 @@ npm run genkit:ui
 ## License
 
 Released under the [MIT License](./LICENSE).
+
+---
+
+## Support & Community
+
+If **Google AI Stack Hub** saves you setup time, please **star this repository** on GitHub, join [Discussions](https://github.com/noodlestack/google-ai-hub/discussions), or read [CONTRIBUTING.md](./CONTRIBUTING.md) to add new workflows and presets.

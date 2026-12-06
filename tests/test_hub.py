@@ -396,3 +396,44 @@ def test_cli_doctor_and_loop_help() -> None:
     assert help_res.exit_code == 0
     help_out = ansi_re.sub("", help_res.stdout)
     assert "--max-iterations" in help_out
+
+
+def test_a2a_agent_card_http_endpoint() -> None:
+    from starlette.testclient import TestClient
+
+    a2a_app = create_a2a_app(host="localhost", port=8080)
+    with TestClient(a2a_app) as client:
+        resp = client.get("/.well-known/agent-card.json")
+        assert resp.status_code == 200
+        payload = resp.json()
+        assert payload["name"] == "google_ai_hub_orchestrator"
+
+
+def test_cli_loop_demo_mode() -> None:
+    import re
+
+    ansi_re = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+    runner = CliRunner()
+    res = runner.invoke(app, ["loop", "Test task", "--demo"], env={"NO_COLOR": "1"})
+    assert res.exit_code == 0
+    clean_out = ansi_re.sub("", res.stdout)
+    assert "VERIFIED" in clean_out
+    assert "Iterations: 2" in clean_out
+
+
+def test_portable_plugin_manifest_and_placeholders() -> None:
+    import json
+
+    repo_root = Path(__file__).resolve().parents[1]
+    manifest = json.loads(
+        (repo_root / "plugin" / "google-ai-stack" / "plugin.json").read_text(encoding="utf-8")
+    )
+    assert manifest["name"] == "google-ai-stack"
+
+    agents_md = (repo_root / "plugin" / "google-ai-stack" / "rules" / "AGENTS.md").read_text(
+        encoding="utf-8"
+    )
+    assert "__GOOGLE_AI_HUB_PATH__" in agents_md
+    lower_agents = agents_md.lower()
+    assert "c:\\users\\" not in lower_agents
+    assert "/users/" not in lower_agents
