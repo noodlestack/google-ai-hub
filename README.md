@@ -41,6 +41,10 @@ Preview the full 2-round execute -> fail -> revise -> verify loop offline before
 
 ```bash
 uv run hub loop "Design a production REST API" --demo
+uv run hub demo --json
+uv run hub eval --json
+uv run hub providers --json
+uv run hub validate --json
 ```
 
 ```mermaid

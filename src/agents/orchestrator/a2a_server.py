@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import os
+
+os.environ.setdefault("OTEL_INSTRUMENTATION_A2A_SDK_ENABLED", "false")
+
 from google.adk.a2a.utils.agent_to_a2a import to_a2a
 from starlette.applications import Starlette
 
