@@ -26,6 +26,7 @@ Verify which authentication path is active (`GEMINI_API_KEY` / `GOOGLE_API_KEY` 
 
 Match the user's goal to the stack:
 
+- **Autonomous Gemini 4 Loop Set (Execute → Verify → Revise)**: `hub loop` (`src/hub/loop.py` running Neon planner/verifier -> parallel Hydrogen workers -> Carbon deep-job specialist on one stored `previous_interaction_id` thread).
 - **Direct Gemini calls / structured JSON / search grounding**: `hub ask` (`src/hub/config.py` using `google-genai` Interactions API).
 - **Contract, report, or article extraction**: `hub extract` (`src/hub/extractor.py` using `langextract`).
 - **Cited web research**: `hub research` (`src/hub/researcher.py` using `google_search` + `url_context` or `deep-research-preview-04-2026`), or clone the full-stack UI with `hub setup-langgraph`.

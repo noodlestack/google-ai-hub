@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import os
+import threading
 from pathlib import Path
+from typing import Any
 
 import pytest
 from starlette.applications import Starlette
@@ -12,8 +14,18 @@ from typer.testing import CliRunner
 from agents.orchestrator.a2a_server import create_a2a_app
 from agents.orchestrator.agent import root_agent
 from hub.cli import app
-from hub.config import detect_auth, load_hub_env
+from hub.config import detect_auth, get_loop_models, load_hub_env
 from hub.extractor import EXTRACTION_PRESETS, get_preset
+from hub.loop import (
+    DeepJobOutput,
+    FinalLoopAnswer,
+    GeminiLoopEngine,
+    LoopPlan,
+    StepCheck,
+    VerificationReport,
+    WorkerOutput,
+    WorkerTask,
+)
 from hub.researcher import ResearchReport
 
 
@@ -77,10 +89,27 @@ def test_auth_detection_vertex_ai(monkeypatch: pytest.MonkeyPatch) -> None:
     assert status.vertex_project == "demo-gcp-project"
 
 
+def test_loop_models_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
+    for key in ("GEMINI_PLANNER_MODEL", "GEMINI_WORKER_MODEL", "GEMINI_DEEP_MODEL", "GEMINI_VERIFIER_MODEL"):
+        monkeypatch.delenv(key, raising=False)
+    models = get_loop_models()
+    assert models == {
+        "planner": "gemini-4-neon",
+        "worker": "gemini-4-hydrogen",
+        "deep": "gemini-4-carbon",
+        "verifier": "gemini-4-neon",
+    }
+
+
 def test_adk_root_agent_and_a2a_app() -> None:
     assert root_agent.name == "google_ai_hub_orchestrator"
     tool_names = {getattr(tool, "__name__", str(tool)) for tool in root_agent.tools}
-    assert {"extract_document_data", "research_topic", "check_stack_status"} <= tool_names
+    assert {
+        "run_autonomous_loop",
+        "extract_document_data",
+        "research_topic",
+        "check_stack_status",
+    } <= tool_names
 
     a2a_app = create_a2a_app(host="localhost", port=8080)
     assert isinstance(a2a_app, Starlette)
@@ -112,8 +141,253 @@ def test_extractor_presets_and_research_schema() -> None:
     assert len(report.sources) == 1
 
 
-def test_cli_doctor() -> None:
+def _make_plan() -> LoopPlan:
+    return LoopPlan(
+        goal="Build and verify module",
+        worker_tasks=[
+            WorkerTask(
+                worker_id="Worker A",
+                title="Design API",
+                instructions="Draft API endpoints.",
+                acceptance_criteria=["Endpoints typed"],
+            ),
+            WorkerTask(
+                worker_id="Worker B",
+                title="Write Tests",
+                instructions="Write integration tests.",
+                acceptance_criteria=["Covers edge cases"],
+            ),
+        ],
+        deep_job_brief="Synthesize API and tests into production guide.",
+        global_acceptance_criteria=["All workers pass", "Production ready"],
+    )
+
+
+def test_gemini_loop_single_pass_verified() -> None:
+    calls: list[dict[str, Any]] = []
+    lock = threading.Lock()
+    counter = 0
+
+    def mock_runner(
+        *,
+        prompt: str,
+        model_id: str,
+        schema: type,
+        use_search: bool,
+        previous_interaction_id: str | None,
+        store: bool,
+        system_instruction: str,
+    ) -> dict[str, Any]:
+        nonlocal counter
+        with lock:
+            counter += 1
+            iid = f"ix-{counter}"
+            calls.append(
+                {
+                    "id": iid,
+                    "model": model_id,
+                    "schema": schema.__name__,
+                    "prev": previous_interaction_id,
+                    "store": store,
+                    "prompt": prompt,
+                }
+            )
+        if schema is LoopPlan:
+            data = _make_plan().model_dump()
+        elif schema is WorkerOutput:
+            data = WorkerOutput(summary="Done", deliverable="Artifact", confidence=0.95).model_dump()
+        elif schema is DeepJobOutput:
+            data = DeepJobOutput(
+                synthesis="Integrated",
+                core_solution="Core solution",
+                assumptions_and_risks=["None"],
+            ).model_dump()
+        elif schema is VerificationReport:
+            data = VerificationReport(
+                passed=True,
+                step_checks=[
+                    StepCheck(step_id="Worker A", passed=True, feedback="OK"),
+                    StepCheck(step_id="Worker B", passed=True, feedback="OK"),
+                    StepCheck(step_id="Deep Job", passed=True, feedback="OK"),
+                ],
+            ).model_dump()
+        elif schema is FinalLoopAnswer:
+            data = FinalLoopAnswer(
+                executive_summary="Verified in 1 pass.",
+                final_answer="Complete solution.",
+                deliverables=["Worker A", "Worker B"],
+                verification_notes=["All checks passed"],
+            ).model_dump()
+        else:
+            raise AssertionError(f"Unexpected schema {schema}")
+        return {"model": model_id, "text": "", "data": data, "interaction_id": iid}
+
+    engine = GeminiLoopEngine(max_iterations=3, runner=mock_runner)
+    result = engine.run("Build a typed API")
+
+    assert result.status == "verified"
+    assert result.iterations_run == 1
+    assert all(c["store"] is True for c in calls)
+
+    by_schema = {c["schema"]: c for c in calls}
+    assert by_schema["LoopPlan"]["model"] == "gemini-4-neon"
+    assert by_schema["LoopPlan"]["prev"] is None
+    assert by_schema["DeepJobOutput"]["model"] == "gemini-4-carbon"
+    assert by_schema["VerificationReport"]["model"] == "gemini-4-neon"
+    assert by_schema["FinalLoopAnswer"]["model"] == "gemini-4-neon"
+
+    worker_calls = [c for c in calls if c["schema"] == "WorkerOutput"]
+    assert len(worker_calls) == 2
+    assert all(c["model"] == "gemini-4-hydrogen" for c in worker_calls)
+    assert all(c["prev"] == by_schema["LoopPlan"]["id"] for c in worker_calls)
+    assert result.thread_id == result.interaction_chain[-1]
+
+
+def test_gemini_loop_revises_failed_worker_until_verified() -> None:
+    calls: list[dict[str, Any]] = []
+    lock = threading.Lock()
+    counter = 0
+    verify_round = 0
+
+    def mock_runner(
+        *,
+        prompt: str,
+        model_id: str,
+        schema: type,
+        use_search: bool,
+        previous_interaction_id: str | None,
+        store: bool,
+        system_instruction: str,
+    ) -> dict[str, Any]:
+        nonlocal counter, verify_round
+        with lock:
+            counter += 1
+            iid = f"ix-{counter}"
+            calls.append(
+                {
+                    "id": iid,
+                    "model": model_id,
+                    "schema": schema.__name__,
+                    "prev": previous_interaction_id,
+                    "prompt": prompt,
+                }
+            )
+            if schema is VerificationReport:
+                verify_round += 1
+                current_round = verify_round
+            else:
+                current_round = verify_round
+
+        if schema is LoopPlan:
+            data = _make_plan().model_dump()
+        elif schema is WorkerOutput:
+            data = WorkerOutput(summary="Worker output", deliverable="Revised artifact", confidence=0.9).model_dump()
+        elif schema is DeepJobOutput:
+            data = DeepJobOutput(
+                synthesis="Synthesis",
+                core_solution="Deep core",
+                assumptions_and_risks=[],
+            ).model_dump()
+        elif schema is VerificationReport:
+            if current_round == 1:
+                data = VerificationReport(
+                    passed=False,
+                    step_checks=[
+                        StepCheck(step_id="Worker A", passed=True, feedback="Good"),
+                        StepCheck(step_id="Worker B", passed=False, feedback="Add negative test cases"),
+                        StepCheck(step_id="Deep Job", passed=True, feedback="Good"),
+                    ],
+                    failed_worker_ids=["Worker B"],
+                    needs_deep_job_revision=False,
+                    revision_instructions="Worker B must add negative test cases.",
+                ).model_dump()
+            else:
+                data = VerificationReport(
+                    passed=True,
+                    step_checks=[
+                        StepCheck(step_id="Worker A", passed=True, feedback="Good"),
+                        StepCheck(step_id="Worker B", passed=True, feedback="Fixed"),
+                        StepCheck(step_id="Deep Job", passed=True, feedback="Good"),
+                    ],
+                ).model_dump()
+        elif schema is FinalLoopAnswer:
+            data = FinalLoopAnswer(
+                executive_summary="Verified after 1 revision.",
+                final_answer="Final verified answer.",
+                deliverables=["API", "Tests"],
+                verification_notes=["Worker B revised on round 2"],
+            ).model_dump()
+        else:
+            raise AssertionError(f"Unexpected schema {schema}")
+        return {"model": model_id, "text": "", "data": data, "interaction_id": iid}
+
+    engine = GeminiLoopEngine(max_iterations=3, runner=mock_runner)
+    result = engine.run("Build API and test suite")
+
+    assert result.status == "verified"
+    assert result.iterations_run == 2
+    assert result.trace[0].workers_executed == ["Worker A", "Worker B"]
+    assert result.trace[1].workers_executed == ["Worker B"]
+    assert result.worker_results["Worker A"].attempt == 1
+    assert result.worker_results["Worker B"].attempt == 2
+    assert len(result.interaction_chain) == 6  # plan + deep1 + verify1 + deep2 + verify2 + answer
+
+
+def test_gemini_loop_max_iterations_cap() -> None:
+    counter = 0
+    lock = threading.Lock()
+
+    def always_fail_runner(
+        *,
+        prompt: str,
+        model_id: str,
+        schema: type,
+        use_search: bool,
+        previous_interaction_id: str | None,
+        store: bool,
+        system_instruction: str,
+    ) -> dict[str, Any]:
+        nonlocal counter
+        with lock:
+            counter += 1
+            iid = f"ix-{counter}"
+        if schema is LoopPlan:
+            data = _make_plan().model_dump()
+        elif schema is WorkerOutput:
+            data = WorkerOutput(summary="Draft", deliverable="Draft", confidence=0.5).model_dump()
+        elif schema is DeepJobOutput:
+            data = DeepJobOutput(synthesis="S", core_solution="C", assumptions_and_risks=[]).model_dump()
+        elif schema is VerificationReport:
+            data = VerificationReport(
+                passed=False,
+                step_checks=[StepCheck(step_id="Worker B", passed=False, feedback="Still incomplete")],
+                failed_worker_ids=["Worker B"],
+                revision_instructions="Fix Worker B",
+            ).model_dump()
+        elif schema is FinalLoopAnswer:
+            data = FinalLoopAnswer(
+                executive_summary="Stopped at cap.",
+                final_answer="Best effort output.",
+                deliverables=[],
+                verification_notes=["Reached max iterations"],
+            ).model_dump()
+        else:
+            raise AssertionError(f"Unexpected schema {schema}")
+        return {"model": model_id, "text": "", "data": data, "interaction_id": iid}
+
+    engine = GeminiLoopEngine(max_iterations=2, runner=always_fail_runner)
+    result = engine.run("Unfinished task")
+    assert result.status == "max_iterations_reached"
+    assert result.iterations_run == 2
+
+
+def test_cli_doctor_and_loop_help() -> None:
     runner = CliRunner()
-    result = runner.invoke(app, ["doctor"])
-    assert result.exit_code == 0
-    assert "Google AI Stack Hub" in result.stdout
+    doctor_res = runner.invoke(app, ["doctor"])
+    assert doctor_res.exit_code == 0
+    assert "Google AI Stack Hub" in doctor_res.stdout
+    assert "Gemini 4 Loop" in doctor_res.stdout
+
+    help_res = runner.invoke(app, ["loop", "--help"])
+    assert help_res.exit_code == 0
+    assert "--max-iterations" in help_res.stdout

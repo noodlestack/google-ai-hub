@@ -1,7 +1,7 @@
 # Google AI Stack Hub
 
 [![CI](https://github.com/noodlestack/google-ai-hub/actions/workflows/ci.yml/badge.svg)](https://github.com/noodlestack/google-ai-hub/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/badge/release-v0.1.0-blue)](https://github.com/noodlestack/google-ai-hub/releases/latest)
+[![Release](https://img.shields.io/badge/release-v0.2.0-blue)](https://github.com/noodlestack/google-ai-hub/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](./LICENSE)
 [![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-blue.svg)](https://www.python.org/)
 [![Node 20+](https://img.shields.io/badge/node-20%2B-brightgreen.svg)](https://nodejs.org/)
@@ -12,10 +12,27 @@
 
 Instead of setting up 10 separate SDKs, templates, and agent frameworks from scratch for every new project, **Google AI Stack Hub** gives you a single, tested starting point that wires them together out of the box:
 
-- **Unified `hub` CLI (`src/hub/`)**: Run direct Gemini Interactions API prompts (`hub ask`), extract structured fields from contracts/articles (`hub extract`), generate cited web research reports (`hub research`), launch an ADK web UI (`hub agent-web`), expose an A2A server (`hub a2a-serve`), or scaffold production Google Cloud agents (`hub scaffold`).
-- **ADK + A2A Multi-Agent Orchestrator (`src/agents/orchestrator/`)**: A ready-to-run `google-adk` `root_agent` equipped with extraction, research, and diagnostics tools, wrapped with `to_a2a()` for Agent-to-Agent interoperability.
-- **Firebase Genkit TypeScript App (`apps/genkit-app/`)**: Typed Genkit flows (`workflowPlannerFlow`, `structuredBriefFlow`) configured for `@genkit-ai/google-genai` and Zod schemas.
+- **Unified `hub` CLI (`src/hub/`)**: Run the autonomous **Gemini 4 Loop Set** (`hub loop`), direct Gemini Interactions API prompts (`hub ask`), extract structured fields from contracts/articles (`hub extract`), generate cited web research reports (`hub research`), launch an ADK web UI (`hub agent-web`), expose an A2A server (`hub a2a-serve`), or scaffold production Google Cloud agents (`hub scaffold`).
+- **Gemini 4 Loop Set (`src/hub/loop.py`)**: Execute → verify → revise autonomously on **one stored Interactions thread** (`store=True` + `previous_interaction_id`) using **Neon** (planner/verifier), **Hydrogen** (parallel workers), and **Carbon** (deep-job specialist).
+- **ADK + A2A Multi-Agent Orchestrator (`src/agents/orchestrator/`)**: A ready-to-run `google-adk` `root_agent` equipped with autonomous loop, extraction, research, and diagnostics tools, wrapped with `to_a2a()` for Agent-to-Agent interoperability.
+- **Firebase Genkit TypeScript App (`apps/genkit-app/`)**: Typed Genkit flows (`workflowPlannerFlow`, `structuredBriefFlow`, `geminiLoopSetFlow`) configured for `@genkit-ai/google-genai` and Zod schemas.
 - **Portable Antigravity Plugin (`plugin/google-ai-stack/`)**: Optional global rules & skill bundle so Antigravity automatically defaults to this 10-repo stack across all future projects.
+
+---
+
+## Gemini 4 Loop Set (Execute → Check → Fix → Repeat)
+
+Every complex task can run through an autonomous verify-and-revise team on **one stored thread** (`previous_interaction_id`), so nothing gets lost between steps:
+
+1. **Plan (Neon — `gemini-4-neon`)**: Breaks the task into scoped parallel subtasks and acceptance criteria.
+2. **Parallel Workers (Hydrogen — `gemini-4-hydrogen`)**: Executes worker tasks concurrently.
+3. **Deep Job (Carbon — `gemini-4-carbon`)**: Handles long-horizon synthesis and heavy lifting across worker outputs.
+4. **Verify & Revise (Neon — `gemini-4-neon`)**: Checks every worker and the deep job; if any step fails (e.g. `Worker B ✗`), only failed workers and synthesis are revised until verified (up to `--max-iterations`).
+5. **Answer (Neon — `gemini-4-neon`)**: Returns a clean, structured final answer plus full iteration trace.
+
+```bash
+uv run hub loop "Design a production RAG API with Terraform, tests, and security checklist"
+```
 
 ---
 
@@ -47,6 +64,7 @@ google-ai-hub/
 ├── src/
 │   ├── hub/
 │   │   ├── config.py                # Env bridging, auth detection, Interactions API client
+│   │   ├── loop.py                  # Gemini 4 Loop Set (Neon / Hydrogen / Carbon)
 │   │   ├── extractor.py             # LangExtract presets (contract, article, entities)
 │   │   ├── researcher.py            # Google Search grounding & Deep Research runner
 │   │   └── cli.py                   # `hub` Typer CLI
@@ -137,6 +155,9 @@ npx tsx src/index.ts --check
 ## Usage Quickstart
 
 ```bash
+# Autonomous Gemini 4 Loop Set (Plan -> Parallel Workers -> Deep Job -> Verify/Revise -> Answer)
+uv run hub loop "Design and verify a multi-agent customer support architecture" --max-iterations 3
+
 # Direct prompt (with optional Google Search + URL Context)
 uv run hub ask "Summarize the A2A protocol in 3 bullets" --search
 

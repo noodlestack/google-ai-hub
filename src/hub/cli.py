@@ -14,8 +14,15 @@ from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 
-from hub.config import PROJECT_ROOT, detect_auth, generate_text_or_structured, load_hub_env
+from hub.config import (
+    PROJECT_ROOT,
+    detect_auth,
+    generate_text_or_structured,
+    get_loop_models,
+    load_hub_env,
+)
 from hub.extractor import extract_structured
+from hub.loop import run_gemini_loop
 from hub.researcher import run_research
 
 app = typer.Typer(help="Unified CLI for the 10-repo Google AI Stack Hub.")
@@ -45,6 +52,12 @@ def doctor() -> None:
         "unconfigured": "[yellow]Not Configured[/yellow]",
     }[status.mode]
     table.add_row("Auth Mode", auth_badge, f"Default model: {status.model}")
+    loop_models = get_loop_models()
+    table.add_row(
+        "Gemini 4 Loop",
+        "[blue]Neon[/blue] / [green]Hydrogen[/green] / [red]Carbon[/red]",
+        f"{loop_models['planner']} | {loop_models['worker']} | {loop_models['deep']}",
+    )
     table.add_row("google-genai", _pkg_version("google-genai"), "Interactions & Gemini API")
     table.add_row("google-adk", _pkg_version("google-adk"), "ADK multi-agent orchestrator")
     table.add_row("langextract", _pkg_version("langextract"), "Structured document extraction")
@@ -125,6 +138,82 @@ def research(
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(json.dumps(payload, indent=2), encoding="utf-8")
     console.print_json(json.dumps(payload))
+
+
+@app.command()
+def loop(
+    task: str = typer.Argument(..., help="Task to solve with the Gemini 4 Loop Set."),
+    max_iterations: int = typer.Option(3, "--max-iterations", min=1, help="Max verify/revise iterations."),
+    max_workers: int = typer.Option(4, "--max-workers", min=1, help="Max parallel Hydrogen workers."),
+    search: bool = typer.Option(False, "--search", help="Enable Google Search + URL Context."),
+    planner_model: Optional[str] = typer.Option(None, "--planner-model", help="Override Neon planner/verifier model."),
+    worker_model: Optional[str] = typer.Option(None, "--worker-model", help="Override Hydrogen worker model."),
+    deep_model: Optional[str] = typer.Option(None, "--deep-model", help="Override Carbon deep-job model."),
+    out: Optional[Path] = typer.Option(None, "--out", help="Optional JSON file path to save the full loop result."),
+) -> None:
+    """Run Plan (Neon) -> Parallel Workers (Hydrogen) -> Deep Job (Carbon) -> Verify/Revise on one stored thread."""
+
+    def on_event(event: str, info: dict) -> None:
+        if event == "plan_start":
+            console.print(f"[bold blue]1. Plan (Neon: {info['model']})[/bold blue] decomposing task...")
+        elif event == "plan_done":
+            workers = ", ".join(info.get("worker_ids", []))
+            console.print(f"   Planned parallel workers: [green]{workers}[/green]")
+        elif event == "workers_start":
+            workers = ", ".join(info.get("worker_ids", []))
+            console.print(
+                f"[bold green]2. Parallel Workers (Hydrogen: {info['model']})[/bold green] "
+                f"[dim](round {info['iteration']})[/dim]: {workers}"
+            )
+        elif event == "worker_done":
+            console.print(
+                f"   [green]{info['worker_id']}[/green] finished attempt {info['attempt']}"
+            )
+        elif event == "deep_job_start":
+            console.print(
+                f"[bold red]3. Deep Job (Carbon: {info['model']})[/bold red] "
+                f"[dim](round {info['iteration']})[/dim] synthesizing..."
+            )
+        elif event == "verify_start":
+            console.print(
+                f"[bold blue]4. Verify (Neon: {info['model']})[/bold blue] "
+                f"[dim](round {info['iteration']})[/dim] checking all steps..."
+            )
+        elif event == "verify_done":
+            checks = ", ".join(
+                f"{c['step_id']} {'PASS' if c['passed'] else 'FAIL'}"
+                for c in info.get("step_checks", [])
+            )
+            verdict = "[green]VERIFIED[/green]" if info["passed"] else "[yellow]NEEDS REVISION[/yellow]"
+            console.print(f"   Result: {verdict} ({checks})")
+        elif event == "answer_start":
+            console.print(f"[bold blue]5. Answer (Neon: {info['model']})[/bold blue] finalizing output...")
+
+    payload = run_gemini_loop(
+        task=task,
+        max_iterations=max_iterations,
+        max_workers=max_workers,
+        use_search=search,
+        planner_model=planner_model,
+        worker_model=worker_model,
+        deep_model=deep_model,
+        on_event=on_event,
+    )
+    if out is not None:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+
+    answer = payload["answer"]
+    console.print(
+        Panel(
+            f"[bold]{answer['executive_summary']}[/bold]\n\n"
+            f"{answer['final_answer']}\n\n"
+            f"[dim]Status: {payload['status']} | Iterations: {payload['iterations_run']} | "
+            f"Thread ID: {payload['thread_id'] or 'stateless'}[/dim]",
+            title="Gemini 4 Loop Set — Final Answer",
+            border_style="green" if payload["status"] == "verified" else "yellow",
+        )
+    )
 
 
 @app.command("agent-web")

@@ -22,8 +22,12 @@ Choose the matching tool(s) from the official Google AI stack:
 ## Current Models & SDK Standards
 
 - **Default model**: `gemini-4-hydrogen` (use `gemini-4-neon`, `gemini-4-carbon`, or `gemini-4-argon` for deep reasoning/coding; `gemini-3.5-flash-lite` for high-throughput low-cost tasks; `deep-research-preview-04-2026` for Deep Research on `v1beta`).
+- **Gemini 4 Loop Set triad** (for multi-step execute -> verify -> revise workflows on a single stored `previous_interaction_id` thread):
+  - **Neon (`gemini-4-neon`)**: Planner, Verifier, and Final Answer synthesizer
+  - **Hydrogen (`gemini-4-hydrogen`)**: Parallel Workers
+  - **Carbon (`gemini-4-carbon`)**: Deep-Job Specialist
 - **Never use legacy/deprecated models or SDKs**: Never use `gemini-2.5-*`, `gemini-2.0-*`, `gemini-1.5-*`, `google-generativeai`, or `@google/generative-ai`.
-- **Interactions API first**: Prefer `google-genai` (`from google import genai`) and `client.interactions.create(...)` with `response_format` when supported; check the `gemini-api-dev` skill or `gemini_search_docs` MCP before writing Gemini API code.
+- **Interactions API first**: Prefer `google-genai` (`from google import genai`) and `client.interactions.create(..., store=True, previous_interaction_id=...)` with `response_format` when supported; check the `gemini-api-dev` skill or `gemini_search_docs` MCP before writing Gemini API code.
 
 ## Authentication & Environment Rules
 

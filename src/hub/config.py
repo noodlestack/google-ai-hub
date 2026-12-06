@@ -14,6 +14,9 @@ from pydantic import BaseModel
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_GEMINI_MODEL = "gemini-4-hydrogen"
+DEFAULT_PLANNER_MODEL = "gemini-4-neon"
+DEFAULT_WORKER_MODEL = "gemini-4-hydrogen"
+DEFAULT_DEEP_MODEL = "gemini-4-carbon"
 
 
 @dataclass(frozen=True)
@@ -56,6 +59,21 @@ def get_default_model() -> str:
     """Return the configured default Gemini model ID."""
     load_hub_env()
     return os.environ.get("GEMINI_MODEL", "").strip() or DEFAULT_GEMINI_MODEL
+
+
+def get_loop_models() -> dict[str, str]:
+    """Return the Gemini 4 Loop Set model triad (planner/verifier, worker, deep)."""
+    load_hub_env()
+    planner = os.environ.get("GEMINI_PLANNER_MODEL", "").strip() or DEFAULT_PLANNER_MODEL
+    worker = os.environ.get("GEMINI_WORKER_MODEL", "").strip() or DEFAULT_WORKER_MODEL
+    deep = os.environ.get("GEMINI_DEEP_MODEL", "").strip() or DEFAULT_DEEP_MODEL
+    verifier = os.environ.get("GEMINI_VERIFIER_MODEL", "").strip() or planner
+    return {
+        "planner": planner,
+        "worker": worker,
+        "deep": deep,
+        "verifier": verifier,
+    }
 
 
 def detect_auth(load_env: bool = True) -> AuthStatus:
@@ -121,6 +139,9 @@ def generate_text_or_structured(
     schema: type[BaseModel] | None = None,
     use_search: bool = False,
     api_version: str | None = None,
+    previous_interaction_id: str | None = None,
+    store: bool = True,
+    system_instruction: str | None = None,
 ) -> dict[str, Any]:
     """Run a Gemini request via the Interactions API (with structured output/search support)."""
     client = get_genai_client(api_version=api_version)
@@ -130,7 +151,12 @@ def generate_text_or_structured(
         kwargs: dict[str, Any] = {
             "model": chosen_model,
             "input": prompt,
+            "store": store,
         }
+        if previous_interaction_id:
+            kwargs["previous_interaction_id"] = previous_interaction_id
+        if system_instruction:
+            kwargs["system_instruction"] = system_instruction
         if use_search:
             kwargs["tools"] = [{"type": "google_search"}, {"type": "url_context"}]
         if schema is not None:
@@ -154,6 +180,8 @@ def generate_text_or_structured(
         }
 
     config: dict[str, Any] = {}
+    if system_instruction:
+        config["system_instruction"] = system_instruction
     if use_search:
         config["tools"] = [{"google_search": {}}]
     if schema is not None:
