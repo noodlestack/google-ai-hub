@@ -382,12 +382,17 @@ def test_gemini_loop_max_iterations_cap() -> None:
 
 
 def test_cli_doctor_and_loop_help() -> None:
-    runner = CliRunner()
-    doctor_res = runner.invoke(app, ["doctor"])
-    assert doctor_res.exit_code == 0
-    assert "Google AI Stack Hub" in doctor_res.stdout
-    assert "Gemini 4 Loop" in doctor_res.stdout
+    import re
 
-    help_res = runner.invoke(app, ["loop", "--help"])
+    ansi_re = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+    runner = CliRunner()
+    doctor_res = runner.invoke(app, ["doctor"], env={"NO_COLOR": "1"})
+    assert doctor_res.exit_code == 0
+    doctor_out = ansi_re.sub("", doctor_res.stdout)
+    assert "Google AI Stack Hub" in doctor_out
+    assert "Gemini 4 Loop" in doctor_out
+
+    help_res = runner.invoke(app, ["loop", "--help"], env={"NO_COLOR": "1"})
     assert help_res.exit_code == 0
-    assert "--max-iterations" in help_res.stdout
+    help_out = ansi_re.sub("", help_res.stdout)
+    assert "--max-iterations" in help_out
